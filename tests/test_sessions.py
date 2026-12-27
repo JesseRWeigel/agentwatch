@@ -6,6 +6,9 @@ Every case here exists because it was observed on a real machine, not because it
 from __future__ import annotations
 
 import os
+import json
+import subprocess
+import shutil
 import tempfile
 import sys
 import unittest
@@ -15,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from agentwatch import procs, sessions                          # noqa: E402
 from agentwatch.sessions import Confidence                      # noqa: E402
-from tests.common import claude_home, proc_root                 # noqa: E402
+from tests.common import claude_home, proc_root, materialise                 # noqa: E402
 
 
 class Metadata(unittest.TestCase):
@@ -144,6 +147,47 @@ class GlobalCorrelation(unittest.TestCase):
         self.assertIs(together[202].confidence, Confidence.UNIQUE)
         self.assertTrue(together[202].log.session_id.startswith("bbbbbbbb"))
         self.assertIn("claimed", together[202].reason)
+
+    def test_two_processes_sharing_only_one_log_are_not_both_certain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = materialise(os.path.join(tmp, "tree"))
+            proc = os.path.join(tree, "proc")
+            shutil.copytree(os.path.join(proc, "101"), os.path.join(proc, "102"),
+                            symlinks=True)
+            output = subprocess.check_output(
+                [sys.executable, "-m", "agentwatch", "--json", "--no-branch",
+                 "--proc", proc, "--home", os.path.join(tree, "claude")], text=True)
+            rows = {r["pid"]: r for r in json.loads(output)}
+            self.assertFalse(rows[101]["certain"])
+            self.assertFalse(rows[102]["certain"])
+
+    def test_two_remaining_rivals_are_not_both_certain_after_exact_claim(self):
+        from dataclasses import replace
+        other = next(p for p in self.processes if p.pid == 202)
+        results = sessions.correlate_all(
+            [*self.processes, replace(other, pid=203)], home=self.home)
+        self.assertIs(results[201].confidence, Confidence.EXACT)
+        for pid in (202, 203):
+            self.assertIs(results[pid].confidence, Confidence.AMBIGUOUS)
+            self.assertIsNone(results[pid].log)
+
+    def test_a_sole_exact_claim_wins_over_a_single_candidate_inference(self):
+        from dataclasses import replace
+        infer = next(p for p in self.processes if p.pid == 101)
+        log = sessions.correlate(infer, home=self.home).log
+        exact = replace(infer, pid=102, session_id=log.session_id)
+        results = sessions.correlate_all([infer, exact], home=self.home)
+        self.assertIs(results[102].confidence, Confidence.EXACT)
+        self.assertIs(results[101].confidence, Confidence.NONE)
+        self.assertIsNone(results[101].log)
+
+    def test_duplicate_exact_claims_have_no_unique_assignment(self):
+        from dataclasses import replace
+        exact = next(p for p in self.processes if p.pid == 201)
+        results = sessions.correlate_all([exact, replace(exact, pid=203)], home=self.home)
+        for pid in (201, 203):
+            self.assertIs(results[pid].confidence, Confidence.AMBIGUOUS)
+            self.assertIsNone(results[pid].log)
 
     def test_an_ambiguous_process_does_not_claim_anything(self):
         """301 has four candidates and no right to remove any of them from anyone."""
