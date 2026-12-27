@@ -121,11 +121,13 @@ The log reader skips non-object JSON records and ignores invalid message content
 One unexpected entry no longer prevents the board from showing the surrounding valid records.
 
 Equal-timestamp candidates also keep the same display order without claiming a match.
+Multiple processes claiming the same log now remain uncertain unless one has sole exact
+command-line evidence.
 
 Current unit suite:
 
 ```text
-Ran 67 tests
+Ran 71 tests
 ```
 
 Historical verification below:
