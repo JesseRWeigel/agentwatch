@@ -230,6 +230,29 @@ def correlate_all(processes, home: str = CLAUDE_HOME, started: dict | None = Non
             results[pid] = Correlation(
                 Confidence.AMBIGUOUS, None, tuple(remaining),
                 f"{len(remaining)} logs remain after other sessions claimed theirs")
+    # A single remaining candidate is not automatically a unique assignment: two rivals
+    # may each have narrowed to that same log. Exact command-line evidence wins over
+    # inference; otherwise show the contested log only as a guess.
+    by_log: dict[str, list[int]] = {}
+    for pid, result in results.items():
+        if result.is_certain and result.log is not None:
+            by_log.setdefault(result.log.path, []).append(pid)
+    for rivals in by_log.values():
+        if len(rivals) < 2:
+            continue
+        exact = [pid for pid in rivals if results[pid].confidence is Confidence.EXACT]
+        for pid in rivals:
+            if len(exact) == 1:
+                if pid == exact[0]:
+                    continue
+                results[pid] = Correlation(
+                    Confidence.NONE, None, (),
+                    "the only candidate was claimed by an exact session id")
+            else:
+                result = results[pid]
+                results[pid] = Correlation(
+                    Confidence.AMBIGUOUS, None, result.candidates,
+                    "multiple processes claim the same log; no unique assignment")
     return results
 
 
